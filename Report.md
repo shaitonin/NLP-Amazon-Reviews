@@ -1,140 +1,141 @@
-## 1. Introdução e Definição do Problema
+## 1. Introduction and Problem Definition
 
-O crescimento do comércio eletrônico gerou um volume massivo de texto não estruturado na forma de avaliações de consumidores. Cada review contém opiniões, preferências, reclamações e recomendações que, se analisadas em escala, oferecem valor significativo tanto para empresas como para pesquisadores em PLN.
+The growth of e-commerce has generated a massive volume of unstructured text in the form of consumer reviews. Each review contains opinions, preferences, complaints, and recommendations that, when analyzed at scale, offer significant value to both companies and NLP researchers.
 
-Este projeto desenvolve um pipeline completo de Processamento de Linguagem Natural sobre avaliações de produtos da Amazon, com dois objetivos centrais:
+This project develops a complete Natural Language Processing pipeline over Amazon product reviews, with two central objectives:
 
-1. **Classificação de sentimento e categorias**: determinar automaticamente a polaridade de uma review (positiva, negativa, neutra) e identificar a categoria de produto a que pertence, com base apenas no texto.
-2. **Extração de conhecimento**: identificar entidades nomeadas relevantes (marcas, ingredientes, especificações técnicas), modelar tópicos latentes e construir um grafo de conhecimento que relacione entidades e conceitos presentes no corpus.
+1. **Sentiment and category classification**: automatically determine the polarity of a review (positive, negative, neutral) and identify the product category it belongs to, based solely on the text.
+2. **Knowledge extraction**: identify relevant named entities (brands, ingredients, technical specifications), model latent topics, and build a knowledge graph that relates entities and concepts present in the corpus.
 
-A escolha de duas categorias contrastantes — **Beauty** e **Electronics** — é deliberada: os dois domínios diferem no vocabulário, no tipo de entidades nomeadas, na extensão das reviews e na distribuição de sentimentos, tornando o problema de classificação mais rico e a comparação entre domínios analiticamente relevante.
+The choice of two contrasting categories — **Beauty** and **Electronics** — is deliberate: the two domains differ in vocabulary, the type of named entities, review length, and sentiment distribution, making the classification problem richer and the cross-domain comparison analytically relevant.
 
 ---
 
 ## 2. Corpus
 
-### 2.1 Descrição e Origem
+### 2.1 Description and Origin
 
-O corpus utilizado é o **Amazon US Customer Reviews Dataset**, disponibilizado publicamente na plataforma Kaggle:
+The corpus used is the **Amazon US Customer Reviews Dataset**, publicly available on the Kaggle platform:
 
-> **Fonte:** [kaggle.com/datasets/cynthiarempel/amazon-us-customer-reviews-dataset](https://www.kaggle.com/datasets/cynthiarempel/amazon-us-customer-reviews-dataset/data)  
-> **Licença:** Disponível para uso acadêmico e de pesquisa.
+> **Source:** [kaggle.com/datasets/cynthiarempel/amazon-us-customer-reviews-dataset](https://www.kaggle.com/datasets/cynthiarempel/amazon-us-customer-reviews-dataset/data)  
+> **License:** Available for academic and research use.
 
-O dataset é uma coleção de avaliações de clientes da Amazon.com nos Estados Unidos, cobrindo dezenas de categorias de produtos. Cada entrada corresponde a uma review individual e inclui o texto da avaliação, uma classificação numérica de 1 a 5 estrelas, metadados do produto e informações sobre a utilidade da review.
+The dataset is a collection of customer reviews from Amazon.com in the United States, covering dozens of product categories. Each entry corresponds to an individual review and includes the review text, a numeric rating from 1 to 5 stars, product metadata, and information about the review's helpfulness.
 
-Para este projeto foram selecionadas duas categorias:
+For this project, two categories were selected:
 
-| Categoria | Arquivo | Tamanho | Reviews (dataset completo) |
+| Category | File | Size | Reviews (full dataset) |
 |---|---|---|---|
-| Beauty | `amazon_reviews_us_Beauty_v1_00.tsv` | ≈ 2 GB | 5.115.666 |
-| Electronics | `amazon_reviews_us_Electronics_v1_00.tsv` | ≈ 1,7 GB | 3.093.869 |
+| Beauty | `amazon_reviews_us_Beauty_v1_00.tsv` | ≈ 2 GB | 5,115,666 |
+| Electronics | `amazon_reviews_us_Electronics_v1_00.tsv` | ≈ 1.7 GB | 3,093,869 |
 
-Por razões de viabilidade computacional, foram selecionadas **100.000 reviews por categoria** (20.000 por estrela), utilizando **amostragem estratificada por `star_rating`** com reservoir sampling.
+For computational feasibility reasons, **100,000 reviews per category** were selected (20,000 per star rating), using **stratified sampling by `star_rating`** with reservoir sampling.
 
-#### Critérios de validação
+#### Validation criteria
 
-Antes de entrar na amostra, cada linha passa por três filtros aplicados durante a leitura:
+Before entering the sample, each row passes through three filters applied during reading:
 
-- Comprimento mínimo de **200 caracteres** após remoção de tags HTML — garante texto suficiente para análise linguística
-- `star_rating` entre **1 e 5** — exclui registros corrompidos ou mal formatados
-- Presença de **pelo menos um caractere alfabético** — exclui linhas compostas apenas por números, símbolos ou marcação
+- Minimum length of **200 characters** after HTML tag removal — ensures sufficient text for linguistic analysis
+- `star_rating` between **1 and 5** — excludes corrupted or malformed records
+- Presence of **at least one alphabetic character** — excludes rows composed only of numbers, symbols, or markup
 
-O número de linhas válidas por classe, verificado sobre o dataset completo, foi:
+The number of valid rows per class, verified over the full dataset, was:
 
-| Estrelas | Beauty | Electronics |
+| Stars | Beauty | Electronics |
 |:---:|---:|---:|
-| 1★ | 203.521 | 193.202 |
-| 2★ | 122.378 | 112.095 |
-| 3★ | 173.583 | 139.408 |
-| 4★ | 320.138 | 293.246 |
-| 5★ | 1.145.553 | 743.093 |
+| 1★ | 203,521 | 193,202 |
+| 2★ | 122,378 | 112,095 |
+| 3★ | 173,583 | 139,408 |
+| 4★ | 320,138 | 293,246 |
+| 5★ | 1,145,553 | 743,093 |
 
-Todas as classes possuem volume muito superior às 20.000 amostras necessárias, tornando a estratificação viável sem comprometer a aleatoriedade.
+All classes have volume far exceeding the 20,000 samples required, making stratification feasible without compromising randomness.
 
-#### Estratégia de amostragem
+#### Sampling strategy
 
-A amostragem estratificada foi implementada com **reservoir sampling independente por classe** (Algorithm R), em passagem única sobre o arquivo — o dataset completo nunca é carregado na memória. A cada linha válida processada, ela entra no reservoir da sua classe com probabilidade decrescente, garantindo que ao final cada uma das 20.000 posições seja ocupada por uma linha escolhida uniformemente dentre todas as válidas daquela classe. A reprodutibilidade é garantida por um seed fixo (`random.Random(42)`) isolado do restante do notebook.
+Stratified sampling was implemented with **independent reservoir sampling per class** (Algorithm R), in a single pass over the file — the full dataset is never loaded into memory. For each valid row processed, it enters its class reservoir with decreasing probability, ensuring that at the end each of the 20,000 positions is occupied by a row chosen uniformly from all valid rows in that class. Reproducibility is guaranteed by a fixed seed (`random.Random(42)`) isolated from the rest of the notebook.
 
-O resultado é uma amostra **balanceada, aleatória e reproduzível**, com pico de uso de memória de aproximadamente 400 MB — adequado para execução no Colab gratuito.
+The result is a **balanced, random, and reproducible** sample, with peak memory usage of approximately 400 MB — suitable for execution on free Colab.
 
-**Por que balancear e não amostrar proporcionalmente?** O dataset original tem cerca de 55–60% de reviews com 5 estrelas. Amostrar na mesma proporção faria com que os classificadores aprendessem a prever quase sempre a classe majoritária, inflando a accuracy mas escondendo o desempenho real nas classes com menos exemplos (1 a 3 estrelas). Com 20 000 reviews por estrela, cada classe contribui igualmente para o treinamento e a avaliação por classe (precision, recall, F1) reflete o desempenho real do modelo.
+**Why balance rather than sample proportionally?** The original dataset has about 55–60% of reviews with 5 stars. Sampling in the same proportion would cause classifiers to learn to almost always predict the majority class, inflating accuracy but hiding real performance on classes with fewer examples (1 to 3 stars). With 20,000 reviews per star, each class contributes equally to training and per-class evaluation (precision, recall, F1) reflects the model's real performance.
 
-### 2.2 Justificativa da Escolha
+### 2.2 Justification of Choice
 
-As avaliações de consumidores são um dos fenômenos linguísticos mais estudados em PLN aplicado. Diferentemente de corpora jornalísticos ou acadêmicos, as reviews capturam linguagem espontânea, subjetiva e orientada para a opinião — precisamente o tipo de texto onde técnicas como análise de sentimento, modelagem de tópicos e NER demonstram maior utilidade prática e maior desafio técnico.
+Consumer reviews are one of the most studied linguistic phenomena in applied NLP. Unlike journalistic or academic corpora, reviews capture spontaneous, subjective, and opinion-oriented language — precisely the type of text where techniques such as sentiment analysis, topic modeling, and NER demonstrate the greatest practical utility and greatest technical challenge.
 
-A escolha do Amazon US Customer Reviews se baseia em quatro argumentos objetivos:
+The choice of the Amazon US Customer Reviews is based on four objective arguments:
 
-**Supervisão natural sem custo de anotação.** A coluna `star_rating` funciona como proxy quantitativo do sentimento expresso no texto, obtida diretamente do comportamento real do usuário. Isto permite treinar e avaliar classificadores supervisionados sem recorrer a anotação manual, cujo custo e subjetividade introduziriam viés adicional.
+**Natural supervision without annotation cost.** The `star_rating` column functions as a quantitative proxy of the sentiment expressed in the text, obtained directly from real user behavior. This allows training and evaluating supervised classifiers without resorting to manual annotation, whose cost and subjectivity would introduce additional bias.
 
-**Escala e representatividade estatística.** Com mais de 8 milhões de reviews apenas nas duas categorias selecionadas, o dataset oferece volume suficiente para que amostras de 100 000 documentos por categoria sejam estatisticamente representativas da distribuição real de opiniões, sem risco de overfitting às particularidades de um subconjunto pequeno.
+**Scale and statistical representativeness.** With more than 8 million reviews in the two selected categories alone, the dataset offers sufficient volume for samples of 100,000 documents per category to be statistically representative of the real opinion distribution, without risk of overfitting to the peculiarities of a small subset.
 
-**Contraste linguístico entre domínios.** Beauty e Electronics pertencem a domínios com vocabulários especializados distintos, padrões retóricos diferentes e tipos de entidades nomeadas contrastantes: Beauty opera com ingredientes, texturas e efeitos dermatológicos; Electronics com especificações técnicas, modelos e compatibilidades de hardware. Este contraste torna o pipeline mais desafiante e os resultados mais informativos do que se os dois domínios fossem linguisticamente próximos.
+**Linguistic contrast between domains.** Beauty and Electronics belong to domains with distinct specialized vocabularies, different rhetorical patterns, and contrasting types of named entities: Beauty operates with ingredients, textures, and dermatological effects; Electronics with technical specifications, models, and hardware compatibilities. This contrast makes the pipeline more challenging and the results more informative than if the two domains were linguistically close.
 
-**Uso estabelecido na literatura.** O Amazon Customer Reviews dataset é referência em estudos de análise de sentimento em larga escala. O seu uso permite que os resultados obtidos neste projeto sejam contextualizados e comparados com benchmarks existentes.
+**Established use in the literature.** The Amazon Customer Reviews dataset is a reference in large-scale sentiment analysis studies. Its use allows the results obtained in this project to be contextualized and compared with existing benchmarks.
 
-### 2.3 Estrutura do Dataset
+### 2.3 Dataset Structure
 
-Cada linha do dataset corresponde a uma review e contém as seguintes colunas usadas neste projeto:
+Each row of the dataset corresponds to a review and contains the following columns used in this project:
 
-| Coluna | Tipo | Descrição |
+| Column | Type | Description |
 |---|---|---|
-| `review_id` | string | Identificador único da review |
-| `product_id` | string | Identificador do produto |
-| `product_title` | string | Nome do produto |
-| `product_category` | string | Categoria (Beauty / Electronics) |
-| `star_rating` | int (1–5) | Classificação atribuída pelo cliente |
-| `helpful_votes` | int | Número de votos de "útil" |
-| `total_votes` | int | Total de votos recebidos |
-| `verified_purchase` | Y/N | Indica se a compra foi verificada |
-| `review_headline` | string | Título da review |
-| `review_body` | string | Texto completo da review *(variável alvo para NLP)* |
-| `review_date` | date | Data de publicação |
+| `review_id` | string | Unique review identifier |
+| `product_id` | string | Product identifier |
+| `product_title` | string | Product name |
+| `product_category` | string | Category (Beauty / Electronics) |
+| `star_rating` | int (1–5) | Rating given by the customer |
+| `helpful_votes` | int | Number of "helpful" votes |
+| `total_votes` | int | Total votes received |
+| `verified_purchase` | Y/N | Indicates whether the purchase was verified |
+| `review_headline` | string | Review title |
+| `review_body` | string | Full review text *(target variable for NLP)* |
+| `review_date` | date | Publication date |
 
-### 2.4 Análise Exploratória da Amostra
+### 2.4 Exploratory Analysis of the Sample
 
-A análise exploratória foi conduzida sobre a amostra final de 200.000 reviews. Os principais achados estão documentados em detalhe no arquivo `EDA.md`; os pontos mais relevantes para o pipeline são resumidos abaixo.
+The exploratory analysis was conducted on the final sample of 200,000 reviews. The main findings are documented in detail in the `EDA.md` file; the most relevant points for the pipeline are summarized below.
 
-**Qualidade dos dados.** O corpus não apresenta duplicatas (`review_id` único em 100% dos registros) e os valores nulos são negligenciáveis — apenas 1 ocorrência em `product_title` e 5 em `review_headline`. As colunas centrais para NLP (`review_body`, `star_rating`, `product_category`) estão completas.
+**Data quality.** The corpus has no duplicates (`review_id` unique in 100% of records) and null values are negligible — only 1 occurrence in `product_title` and 5 in `review_headline`. The central columns for NLP (`review_body`, `star_rating`, `product_category`) are complete.
 
-**Comprimento das reviews.** Electronics produz reviews consideravelmente mais longas: mediana de 84 palavras contra 71 em Beauty, com cauda máxima de 7.740 vs. 4.098 palavras. Em ambas as categorias a distribuição é assimétrica à direita — a mediana é mais representativa do comprimento típico do que a média. O comprimento varia pouco entre classes de rating, embora reviews de 2 e 3 estrelas em Electronics sejam ligeiramente mais extensas, possivelmente porque opiniões mistas exigem mais texto para ser justificadas.
+**Review length.** Electronics produces considerably longer reviews: median of 84 words compared to 71 in Beauty, with a maximum tail of 7,740 vs. 4,098 words. In both categories the distribution is right-skewed — the median is more representative of typical length than the mean. Length varies little across rating classes, although 2- and 3-star reviews in Electronics are slightly longer, possibly because mixed opinions require more text to be justified.
 
-**Distribuição temporal.** As reviews cobrem o período de julho de 1999 a agosto de 2015, com cerca de 65% da amostra concentrado nos anos 2012–2015. Dados anteriores a 2007 representam menos de 5% do corpus. Isso significa que o vocabulário e os produtos refletidos no corpus são predominantemente da primeira metade da década de 2010.
+**Temporal distribution.** Reviews cover the period from July 1999 to August 2015, with about 65% of the sample concentrated in the years 2012–2015. Data prior to 2007 represents less than 5% of the corpus. This means that the vocabulary and products reflected in the corpus are predominantly from the first half of the 2010s.
 
-**Compras verificadas.** Aproximadamente 73% das reviews correspondem a compras verificadas pela Amazon (72,4% em Beauty e 73,6% em Electronics), indicando alto grau de credibilidade das avaliações.
+**Verified purchases.** Approximately 73% of reviews correspond to purchases verified by Amazon (72.4% in Beauty and 73.6% in Electronics), indicating a high degree of review credibility.
 
-**Utilidade das reviews.** Cerca de 61% das reviews receberam pelo menos um voto de "helpful". Reviews de 1 estrela apresentam o maior helpful ratio médio (0,51 em Beauty e 0,44 em Electronics), sugerindo que leitores consideram avaliações negativas mais úteis para a tomada de decisão de compra.
+**Review helpfulness.** About 61% of reviews received at least one "helpful" vote. 1-star reviews have the highest average helpful ratio (0.51 in Beauty and 0.44 in Electronics), suggesting that readers find negative reviews more useful for purchase decision-making.
 
-**Vocabulário por domínio.** A análise de frequência de termos evidencia vocabulários claramente distintos: Beauty concentra-se em atributos como *hair*, *skin* e *product*, enquanto Electronics gira em torno de *sound*, *quality* e *headphones*. Palavras genéricas como *use*, *like* e *get* surgem em ambas as categorias, reforçando a necessidade de técnicas como TF-IDF para identificar os termos realmente discriminativos de cada domínio.
-### 2.5 Instruções de Reprodução
+**Vocabulary by domain.** Term frequency analysis reveals clearly distinct vocabularies: Beauty focuses on attributes such as *hair*, *skin*, and *product*, while Electronics revolves around *sound*, *quality*, and *headphones*. Generic words such as *use*, *like*, and *get* appear in both categories, reinforcing the need for techniques like TF-IDF to identify the truly discriminative terms of each domain.
 
-Para reproduzir os resultados deste projeto:
+### 2.5 Reproduction Instructions
 
-1. Criar uma conta gratuita em [kaggle.com](https://www.kaggle.com)
-2. Acesse `kaggle.com/settings > API > Create New Token` para obter o arquivo `kaggle.json`
-3. Executar o notebook `Notebook.ipynb` no Google Colab — na célula de download, fazer upload do `kaggle.json` quando solicitado
+To reproduce the results of this project:
+
+1. Create a free account at [kaggle.com](https://www.kaggle.com)
+2. Go to `kaggle.com/settings > API > Create New Token` to obtain the `kaggle.json` file
+3. Run the `Notebook.ipynb` notebook in Google Colab — in the download cell, upload the `kaggle.json` when prompted
 
 ---
 
-## 3. Limpeza dos Dados
+## 3. Data Cleaning
 
-Antes de qualquer transformação linguística, o texto bruto passa por uma etapa de limpeza que remove ruído introduzido pela interface web da Amazon e normaliza o formato do texto. O resultado é armazenado na coluna `review_clean`, mantendo a coluna original `review_body` intacta para referência.
+Before any linguistic transformation, the raw text passes through a cleaning step that removes noise introduced by the Amazon web interface and normalizes the text format. The result is stored in the `review_clean` column, keeping the original `review_body` column intact for reference.
 
-A limpeza é aplicada a cada review individualmente através de uma função sequencial com cinco etapas:
+Cleaning is applied to each review individually through a sequential function with five steps:
 
-### 3.1 Remoção de HTML e URLs
+### 3.1 HTML and URL Removal
 
-O campo `review_body` provém diretamente da interface web da Amazon, onde os usuários escreviam as suas avaliações num editor de texto rico. Isso introduz dois tipos de ruído:
+The `review_body` field comes directly from the Amazon web interface, where users wrote their reviews in a rich text editor. This introduces two types of noise:
 
-- **Tags HTML** — elementos como `<br />` (quebra de linha) que o browser renderizava visualmente mas que, em texto plano, aparecem como caracteres sem significado linguístico. A remoção é feita com regex `<[^>]+>`, que elimina qualquer sequência entre `<` e `>`.
-- **Entidades HTML** — sequências como `&amp;` (`&`), `&lt;` (`<`) e `&#34;` (`"`) que representam caracteres especiais em HTML. São convertidas para o caractere real antes da remoção das tags, via `html.unescape()`.
-- **URLs** — endereços web ocasionalmente incluídos nas reviews não carregam conteúdo semântico relevante para análise de sentimento ou classificação, e são removidos com o padrão `https?://\S+|www\.\S+`.
+- **HTML tags** — elements such as `<br />` (line break) that the browser rendered visually but which, in plain text, appear as characters with no linguistic meaning. Removal is done with regex `<[^>]+>`, which eliminates any sequence between `<` and `>`.
+- **HTML entities** — sequences such as `&amp;` (`&`), `&lt;` (`<`), and `&#34;` (`"`) that represent special characters in HTML. They are converted to the actual character before tag removal, via `html.unescape()`.
+- **URLs** — web addresses occasionally included in reviews carry no semantic content relevant for sentiment analysis or classification, and are removed with the pattern `https?://\S+|www\.\S+`.
 
-### 3.2 Expansão de Contrações
+### 3.2 Contraction Expansion
 
-Antes da remoção de pontuação, as contrações verbais são expandidas para as suas formas completas usando a biblioteca `contractions`. Esta etapa é aplicada enquanto o apóstrofo ainda está presente no texto — expandir após remover a pontuação seria ineficaz porque a forma contraída já teria sido destruída.
+Before punctuation removal, verbal contractions are expanded to their full forms using the `contractions` library. This step is applied while the apostrophe is still present in the text — expanding after removing punctuation would be ineffective because the contracted form would already have been destroyed.
 
-| Contração | Forma expandida |
+| Contraction | Expanded form |
 |---|---|
 | `don't` | `do not` |
 | `doesn't` | `does not` |
@@ -143,29 +144,29 @@ Antes da remoção de pontuação, as contrações verbais são expandidas para 
 | `can't` | `cannot` |
 | `it's` | `it is` |
 
-A expansão preserva os marcadores de negação (`not`) como tokens explícitos, o que é crítico para dois módulos posteriores: o **VADER** (cuja lógica de inversão de sentimento depende de reconhecer `not` no contexto) e os **classificadores supervisionados** (que passam a distinguir features como `not work` e `not recommend` das suas formas afirmativas).
+The expansion preserves negation markers (`not`) as explicit tokens, which is critical for two later modules: **VADER** (whose sentiment inversion logic depends on recognizing `not` in context) and **supervised classifiers** (which then distinguish features like `not work` and `not recommend` from their affirmative forms).
 
-**Limitação:** a biblioteca `contractions` expande apenas contrações verbais. Possessivos como `wife's` ou `product's` não são contrações — o apóstrofo é marcador de genitivo, não de elisão — e são corretamente preservados até à etapa de remoção de pontuação, onde o apóstrofo é então eliminado (`wife's` → `wife s`). Esta perda é aceitável porque o genitivo não altera a polaridade da frase.
+**Limitation:** the `contractions` library only expands verbal contractions. Possessives like `wife's` or `product's` are not contractions — the apostrophe is a genitive marker, not an elision — and are correctly preserved until the punctuation removal step, where the apostrophe is then eliminated (`wife's` → `wife s`). This loss is acceptable because the genitive does not alter sentence polarity.
 
-### 3.3 Normalização para Minúsculas
+### 3.3 Lowercasing
 
-Todo o texto é convertido para minúsculas após a expansão de contrações. A ordem é relevante: a biblioteca `contractions` funciona melhor em texto com capitalização original (`I'm`, `Don't`) do que em texto já em minúsculas.
+All text is converted to lowercase after contraction expansion. The order is relevant: the `contractions` library works better on text with original capitalization (`I'm`, `Don't`) than on already-lowercased text.
 
-### 3.4 Remoção de Pontuação e Caracteres Especiais
+### 3.4 Punctuation and Special Character Removal
 
-É aplicado um filtro que mantém apenas letras (`a–z`), dígitos (`0–9`) e espaços, substituindo qualquer outro caractere por um espaço. Como as contrações já foram expandidas na etapa 3.2, esta etapa elimina pontuação residual sem destruir negações.
+A filter is applied that retains only letters (`a–z`), digits (`0–9`), and spaces, replacing any other character with a space. Since contractions were already expanded in step 3.2, this step eliminates residual punctuation without destroying negations.
 
-A decisão de manter dígitos é deliberada: em Electronics, sequências como `4k`, `16gb` ou `usb 30` preservam informação técnica relevante para classificação de categoria e para a extração de entidades na Seção 6.
+The decision to keep digits is deliberate: in Electronics, sequences like `4k`, `16gb`, or `usb 30` preserve technical information relevant for category classification and entity extraction in Section 6.
 
-### 3.5 Remoção de Espaços e Quebras de Linha Extras
+### 3.5 Extra Whitespace and Line Break Removal
 
-As etapas anteriores podem deixar múltiplos espaços consecutivos onde havia pontuação ou tags. Um último passo colapsa qualquer sequência de espaços em branco num único espaço e remove espaços nas extremidades.
+Previous steps may leave multiple consecutive spaces where punctuation or tags were. A final step collapses any sequence of whitespace into a single space and removes leading and trailing spaces.
 
-### 3.6 Resultado
+### 3.6 Result
 
-O exemplo abaixo usa uma review real com múltiplas contrações verbais, mostrando o efeito completo do pipeline:
+The example below uses a real review with multiple verbal contractions, showing the full effect of the pipeline:
 
-**Antes:**
+**Before:**
 ```
 This boombox played one time, and then wouldn't work at all afterwards.
 We tried multiple CDs and they spin, but don't play. Really disappointed
@@ -173,7 +174,7 @@ the 4 and 6 year old kids who it was a gift for. Find another boombox if
 you want one that actually plays music.
 ```
 
-**Depois:**
+**After:**
 ```
 this boombox played one time and then would not work at all afterwards
 we tried multiple cds and they spin but do not play really disappointed
@@ -181,47 +182,47 @@ the 4 and 6 year old kids who it was a gift for find another boombox if
 you want one that actually plays music
 ```
 
-As contrações `wouldn't` e `don't` foram expandidas para `would not` e `do not` — preservando os marcadores de negação como tokens explícitos. A pontuação residual (`,`, `.`) foi removida e o texto normalizado para minúsculas. O corpus resultante está em formato uniforme e pronto para tokenização.
+The contractions `wouldn't` and `don't` were expanded to `would not` and `do not` — preserving negation markers as explicit tokens. Residual punctuation (`,`, `.`) was removed and the text normalized to lowercase. The resulting corpus is in uniform format and ready for tokenization.
 
 ---
 
-## 4. Pré-processamento Textual
+## 4. Text Preprocessing
 
-Com o texto limpo disponível na coluna `review_clean`, a Seção 3 do notebook aplica as transformações linguísticas que convertem o texto em unidades processáveis pelos modelos. O pipeline segue a ordem canônica: tokenização → remoção de stopwords → normalização morfológica (stemming ou lemmatização) → POS tagging.
+With clean text available in the `review_clean` column, Section 3 of the notebook applies the linguistic transformations that convert text into units processable by the models. The pipeline follows the canonical order: tokenization → stopword removal → morphological normalization (stemming or lemmatization) → POS tagging.
 
-### 4.1 Tokenização
+### 4.1 Tokenization
 
-A tokenização divide cada string de texto em uma lista de tokens usando `nltk.word_tokenize`, que implementa o Punkt tokenizer treinado para inglês. Como as contrações já foram expandidas na etapa de limpeza (`"don't"` → `"do not"` antes de chegar aqui), o tokenizer recebe texto sem apóstrofos e produz tokens limpos. A divisão por espaço seria insuficiente para casos como pontuação adjacente a palavras (`"great!"` → `["great", "!"]`), que o Punkt resolve corretamente.
+Tokenization divides each text string into a list of tokens using `nltk.word_tokenize`, which implements the Punkt tokenizer trained for English. Since contractions were already expanded in the cleaning step (`"don't"` → `"do not"` before reaching here), the tokenizer receives apostrophe-free text and produces clean tokens. Splitting by space would be insufficient for cases like punctuation adjacent to words (`"great!"` → `["great", "!"]`), which Punkt resolves correctly.
 
-O resultado é armazenado na coluna `tokens`. A distribuição de comprimento por categoria após tokenização, medida sobre as 200.000 reviews completas:
+The result is stored in the `tokens` column. The length distribution by category after tokenization, measured over all 200,000 reviews:
 
-| Categoria | Média (tokens) | Desvio padrão | Mediana | P75 | Máximo | Mínimo |
+| Category | Mean (tokens) | Std. dev. | Median | P75 | Maximum | Minimum |
 |---|---:|---:|---:|---:|---:|---:|
-| Beauty | 98,3 | 86,5 | 73 | 112 | 4.138 | 12 |
-| Electronics | 128,9 | 148,8 | 86 | 145 | 7.443 | 5 |
-| **Global** | **113,6** | — | **78** | — | **7.443** | **5** |
+| Beauty | 98.3 | 86.5 | 73 | 112 | 4,138 | 12 |
+| Electronics | 128.9 | 148.8 | 86 | 145 | 7,443 | 5 |
+| **Global** | **113.6** | — | **78** | — | **7,443** | **5** |
 
-Electronics produz reviews com 18% mais tokens em mediana (86 vs 73), consistente com o padrão observado na EDA. O desvio padrão de Electronics (148,8) é quase o dobro do de Beauty (86,5), indicando maior variabilidade no comprimento — há uma cauda de reviews técnicas muito extensas que não tem equivalente em Beauty. A diferença entre média e mediana em ambas as categorias confirma a distribuição assimétrica à direita: a cauda de reviews longas (máx. 7.443 tokens) puxa a média para cima, tornando a mediana o indicador mais representativo do comprimento típico.
+Electronics produces reviews with 18% more tokens by median (86 vs 73), consistent with the pattern observed in the EDA. The standard deviation of Electronics (148.8) is almost double that of Beauty (86.5), indicating greater variability in length — there is a tail of very long technical reviews that has no equivalent in Beauty. The difference between mean and median in both categories confirms the right-skewed distribution: the tail of long reviews (max. 7,443 tokens) pulls the mean up, making the median the more representative indicator of typical length.
 
-### 4.2 Remoção de Stopwords
+### 4.2 Stopword Removal
 
-A lista de stopwords combina duas fontes:
+The stopword list combines two sources:
 
-- **NLTK `stopwords.words("english")`** — 179 palavras funcionais da língua (artigos, preposições, pronomes, auxiliares)
-- **Stopwords de domínio** — 12 palavras identificadas por análise de frequência: termos com ratio de ocorrência Beauty/Electronics entre 0,7 e 1,3 e frequência absoluta alta, sem poder discriminativo entre categorias
+- **NLTK `stopwords.words("english")`** — 179 function words of the language (articles, prepositions, pronouns, auxiliaries)
+- **Domain stopwords** — 12 words identified by frequency analysis: terms with a Beauty/Electronics occurrence ratio between 0.7 and 1.3 and high absolute frequency, with no discriminative power between categories
 
-A lista final de stopwords de domínio é: `get`, `first`, `still`, `two`, `one`, `way`, `since`, `thing`, `though`, `see`, `every`, `many`.
+The final list of domain stopwords is: `get`, `first`, `still`, `two`, `one`, `way`, `since`, `thing`, `though`, `see`, `every`, `many`.
 
-A seleção aplicou dois critérios cumulativos medidos no corpus real: ratio Beauty/Electronics entre 0,7 e 1,3 (neutralidade entre categorias) **e** ratio 1★/5★ entre 0,7 e 1,3 (neutralidade de sentimento). Palavras que passavam no primeiro critério mas falhavam no segundo foram excluídas — `never`, `would`, `however`, `could` e `said` aparecem significativamente mais em reviews negativas; `always`, `need` e `also` aparecem mais em positivas.
+The selection applied two cumulative criteria measured on the real corpus: Beauty/Electronics ratio between 0.7 and 1.3 (neutrality between categories) **and** 1★/5★ ratio between 0.7 and 1.3 (sentiment neutrality). Words that passed the first criterion but failed the second were excluded — `never`, `would`, `however`, `could`, and `said` appear significantly more in negative reviews; `always`, `need`, and `also` appear more in positive ones.
 
-Adicionalmente, `not`, `no` e `nor` foram **removidas da lista padrão do NLTK** (`STOP_WORDS -= {"not", "no", "nor"}`). Estas três palavras estão no NLTK por razões históricas ligadas à recuperação de informação, mas têm sinal de sentimento forte (ratio 1★/5★ de 1,68, 1,36 e 2,08 respectivamente). Com a expansão de contrações já implementada, `not` torna-se especialmente relevante — "do not work", "do not recommend" são features discriminativas.
+Additionally, `not`, `no`, and `nor` were **removed from the standard NLTK list** (`STOP_WORDS -= {"not", "no", "nor"}`). These three words are in NLTK for historical reasons related to information retrieval, but have strong sentiment signal (1★/5★ ratio of 1.68, 1.36, and 2.08 respectively). With contraction expansion already implemented, `not` becomes especially relevant — "do not work", "do not recommend" are discriminative features.
 
 
 ### 4.3 Stemming — Porter Stemmer
 
-O stemming aplica um conjunto de regras morfológicas para reduzir cada token à sua raiz. O algoritmo de Porter, implementado em `nltk.stem.PorterStemmer`, é o mais usado para inglês e opera em cinco fases de substituição de sufixos.
+Stemming applies a set of morphological rules to reduce each token to its root. The Porter algorithm, implemented in `nltk.stem.PorterStemmer`, is the most widely used for English and operates in five suffix replacement phases.
 
-Exemplos de transformação:
+Transformation examples:
 
 | Original | Stem |
 |---|---|
@@ -231,13 +232,13 @@ Exemplos de transformação:
 | batteries | batteri |
 | broken | broken |
 
-O stemming produz formas que podem não ser palavras válidas do dicionário (`studi`, `happili`). Isso é aceitável para tarefas onde o objetivo é reduzir o vocabulário e agrupar variações morfológicas, mas prejudica a interpretabilidade das features e a qualidade das word clouds.
+Stemming produces forms that may not be valid dictionary words (`studi`, `happili`). This is acceptable for tasks where the objective is to reduce vocabulary and group morphological variations, but it hurts feature interpretability and word cloud quality.
 
-O resultado é armazenado nas colunas `tokens_stemmed` (lista) e `text_stemmed` (string).
+The result is stored in the `tokens_stemmed` (list) and `text_stemmed` (string) columns.
 
-### 4.4 Lemmatização — WordNetLemmatizer com POS Tagging
+### 4.4 Lemmatization — WordNetLemmatizer with POS Tagging
 
-A lemmatização reduz cada token à sua forma canônica de dicionário (o *lema*). Diferentemente do stemming, o resultado é sempre uma palavra válida. Para que o `WordNetLemmatizer` do NLTK resolva corretamente ambiguidades (ex: "leaves" pode ser substantivo ou verbo), cada token é primeiro classificado com `nltk.pos_tag` (Penn Treebank tagset) e o POS tag é convertido para o formato do WordNet antes de chamar o lematizador.
+Lemmatization reduces each token to its canonical dictionary form (the *lemma*). Unlike stemming, the result is always a valid word. For the NLTK `WordNetLemmatizer` to correctly resolve ambiguities (e.g., "leaves" can be a noun or verb), each token is first tagged with `nltk.pos_tag` (Penn Treebank tagset) and the POS tag is converted to WordNet format before calling the lemmatizer.
 
 | Original | Stem (Porter) | Lemma (WordNet) |
 |---|---|---|
@@ -249,29 +250,29 @@ A lemmatização reduz cada token à sua forma canônica de dicionário (o *lema
 | leaves | leav | leaf *(NOUN)* / leave *(VERB)* |
 | broken | broken | break |
 
-O ganho da lemmatização sobre o stemming é evidente nos casos onde o stemmer produz formas irreconhecíveis (`studi`, `batteri`, `leav`) — a lemmatização preserva palavras reais, o que é crítico para visualizações interpretáveis e para modelos que dependem de embeddings ou de léxicos externos.
+The gain of lemmatization over stemming is evident in cases where the stemmer produces unrecognizable forms (`studi`, `batteri`, `leav`) — lemmatization preserves real words, which is critical for interpretable visualizations and for models that depend on embeddings or external lexicons.
 
-O resultado é armazenado nas colunas `tokens_lemmatized` (lista) e `text_lemmatized` (string).
+The result is stored in the `tokens_lemmatized` (list) and `text_lemmatized` (string) columns.
 
-### 4.5 Impacto no Vocabulário
+### 4.5 Impact on Vocabulary
 
-A normalização morfológica reduz o tamanho do vocabulário ao unificar variações da mesma raiz semântica. Os valores abaixo foram medidos sobre as 200.000 reviews completas:
+Morphological normalization reduces vocabulary size by unifying variations of the same semantic root. The values below were measured over all 200,000 reviews:
 
-| Representação | Vocabulário | Redução vs. bruto |
+| Representation | Vocabulary | Reduction vs. raw |
 |---|---:|---:|
-| Tokens brutos (sem stopwords) | 90.227 | — |
-| Após stemming (Porter) | 63.563 | **29,6%** |
-| Após lemmatização (WordNet) | 81.926 | **9,2%** |
+| Raw tokens (without stopwords) | 90,227 | — |
+| After stemming (Porter) | 63,563 | **29.6%** |
+| After lemmatization (WordNet) | 81,926 | **9.2%** |
 
-O stemming reduz o vocabulário 3,2× mais que a lemmatização. Essa diferença reflete a estratégia de cada algoritmo: o Porter Stemmer colapsa formas que a lemmatização mantém separadas porque são lemas distintos — por exemplo, `"abbreviated"` e `"abbreviations"` são ambas reduzidas ao stem `"abbrevi"`, mas seus lemas são `"abbreviate"` e `"abbreviation"` (formas distintas com significado diferente).
+Stemming reduces vocabulary 3.2× more than lemmatization. This difference reflects each algorithm's strategy: the Porter Stemmer collapses forms that lemmatization keeps separate because they are distinct lemmas — for example, `"abbreviated"` and `"abbreviations"` are both reduced to the stem `"abbrevi"`, but their lemmas are `"abbreviate"` and `"abbreviation"` (distinct forms with different meanings).
 
-A redução de vocabulário tem impacto direto na qualidade das representações vetoriais: um vocabulário menor produz matrizes TF-IDF menos esparsas, o que tende a beneficiar os classificadores. No entanto, como discutido na seção 4.6, a perda de interpretabilidade do stemming é um custo relevante neste projeto.
+Vocabulary reduction has a direct impact on the quality of vector representations: a smaller vocabulary produces less sparse TF-IDF matrices, which tends to benefit classifiers. However, as discussed in section 4.6, the loss of interpretability from stemming is a relevant cost in this project.
 
-### 4.6 Decisão de Design: qual normalização usar nas seções seguintes
+### 4.6 Design Decision: which normalization to use in subsequent sections
 
-A coluna `text_lemmatized` é usada como input principal nas seções seguintes. A tabela mostra exemplos de transformações reais de palavras frequentes do corpus que produzem formas inválidas no stemmer:
+The `text_lemmatized` column is used as the primary input in subsequent sections. The table shows examples of real transformations of frequent corpus words that produce invalid forms in the stemmer:
 
-| Palavra original | Stem (Porter) | Lema (WordNet) |
+| Original word | Stem (Porter) | Lemma (WordNet) |
 |---|---|---|
 | really | realli | really |
 | quality | qualiti | quality |
@@ -283,49 +284,49 @@ A coluna `text_lemmatized` é usada como input principal nas seções seguintes.
 | pretty | pretti | pretty |
 | battery | batteri | battery |
 
-O stemmer produz formas inexistentes — `realli`, `qualiti`, `littl`, `headphon`, `cabl`, `easi`, `pretti`, `batteri` — em palavras de alta frequência no corpus. A lemmatização preserva as formas originais em todos os casos.
+The stemmer produces non-existent forms — `realli`, `qualiti`, `littl`, `headphon`, `cabl`, `easi`, `pretti`, `batteri` — for high-frequency corpus words. Lemmatization preserves original forms in all cases.
 
-Dois ganhos concretos da lemmatização medidos no corpus:
+Two concrete gains from lemmatization measured in the corpus:
 
-**Agrupamento semântico real.** `bought`, `buying` e `buys` convergem para `buy`, concentrando o sinal de intenção de compra numa única feature em vez de distribuído por três variantes.
+**Real semantic grouping.** `bought`, `buying`, and `buys` converge to `buy`, concentrating the purchase intent signal in a single feature rather than distributed across three variants.
 
-**Redução de vocabulário suficiente.** A lemmatização reduz o vocabulário em 9,2% (de 90.227 para 81.926 tipos únicos). O stemming reduz 29,6% (para 63.563), mas a diferença não tem impacto prático — o TF-IDF com `max_features=30.000` já limita o vocabulário pelo threshold de frequência, tornando irrelevante a diferença de 18.000 tipos entre os dois métodos.
+**Sufficient vocabulary reduction.** Lemmatization reduces vocabulary by 9.2% (from 90,227 to 81,926 unique types). Stemming reduces by 29.6% (to 63,563), but the difference has no practical impact — TF-IDF with `max_features=30,000` already limits vocabulary by frequency threshold, making the difference of 18,000 types between the two methods irrelevant.
 
-O stemming é mantido no notebook exclusivamente para demonstração comparativa.
+Stemming is kept in the notebook exclusively for comparative demonstration.
 
 ---
 
-## 5. Representação Vetorial e Busca Textual
+## 5. Vector Representation and Text Search
 
-### 5.1 Escolha das Técnicas
+### 5.1 Choice of Techniques
 
-As características do corpus orientam diretamente a escolha das representações:
+The corpus characteristics directly guide the choice of representations:
 
-- **Texto de domínio especializado com vocabulário composto** — reviews de produtos usam expressões como *battery life*, *hair conditioner* e *sound quality* que perdem significado quando fragmentadas em unigrams. Bigramas são essenciais.
-- **Dois domínios lexicalmente distintos** — o contraste entre Beauty e Electronics torna o TF-IDF especialmente eficaz: pondera alto os termos raros e discriminativos de cada domínio e baixo os termos genéricos compartilhados.
+- **Specialized domain text with compound vocabulary** — product reviews use expressions like *battery life*, *hair conditioner*, and *sound quality* that lose meaning when fragmented into unigrams. Bigrams are essential.
+- **Two lexically distinct domains** — the contrast between Beauty and Electronics makes TF-IDF especially effective: it weights rare and discriminative terms of each domain highly and generic shared terms low.
 
-Foram aplicadas duas técnicas:
+Two techniques were applied:
 
-| Técnica | Configuração |
+| Technique | Configuration |
 |---|---|
-| **TF-IDF com bigramas** | 30k features, ngram\_range=(1,2), sublinear\_tf |
-| **t-SNE** | LSA 100 dims como pré-processamento, perplexity=40 |
+| **TF-IDF with bigrams** | 30k features, ngram\_range=(1,2), sublinear\_tf |
+| **t-SNE** | LSA 100 dims as preprocessing, perplexity=40 |
 
-A busca por similaridade (cosseno) opera diretamente sobre os vetores TF-IDF.
+Similarity search (cosine) operates directly on TF-IDF vectors.
 
-### 5.2 TF-IDF com Bigramas
+### 5.2 TF-IDF with Bigrams
 
-O vectorizer foi configurado com `max_features=30.000`, `min_df=5`, `max_df=0.95` e `sublinear_tf=True`. Os resultados reais sobre as 200.000 reviews completas:
+The vectorizer was configured with `max_features=30,000`, `min_df=5`, `max_df=0.95`, and `sublinear_tf=True`. Real results over all 200,000 reviews:
 
-| Métrica | Valor |
+| Metric | Value |
 |---|---|
-| Dimensões da matriz | 200.000 × 30.000 |
-| Densidade | 0,1870% |
-| Bigramas no vocabulário | 22.401 (74,7% das features) |
+| Matrix dimensions | 200,000 × 30,000 |
+| Density | 0.1870% |
+| Bigrams in vocabulary | 22,401 (74.7% of features) |
 
-A baixa densidade é esperada em TF-IDF sobre linguagem natural — a maioria dos 30.000 termos não aparece numa dada review. A proporção elevada de bigramas (74,7%) reflete a riqueza de expressões compostas no domínio de reviews de produtos.
+Low density is expected in TF-IDF over natural language — most of the 30,000 terms do not appear in a given review. The high proportion of bigrams (74.7%) reflects the richness of compound expressions in the product review domain.
 
-Os **15 termos de maior peso TF-IDF médio** por categoria, medidos sobre o corpus completo:
+The **15 terms with highest mean TF-IDF weight** per category, measured over the full corpus:
 
 | Rank | Beauty | Electronics |
 |:---:|---|---|
@@ -345,11 +346,11 @@ Os **15 termos de maior peso TF-IDF médio** por categoria, medidos sobre o corp
 | 14 | really | ear |
 | 15 | buy | like |
 
-**Destaque: `not` lidera em ambas as categorias** com o maior peso TF-IDF médio — resultado direto da decisão de preservar as negações como tokens explícitos na etapa de limpeza (expansão de contrações + remoção de `not` da lista de stopwords). O sinal de negação está presente e ativo nas representações vetoriais.
+**Highlight: `not` leads in both categories** with the highest mean TF-IDF weight — a direct result of the decision to preserve negations as explicit tokens in the cleaning step (contraction expansion + removal of `not` from the stopword list). The negation signal is present and active in the vector representations.
 
-A separação de domínio é evidente nos termos seguintes: *hair*, *skin* e *smell* são exclusivos de Beauty; *sound*, *headphone*, *cable*, *speaker* e *ear* são exclusivos de Electronics. Os termos compartilhados (*use*, *work*, *good*, *well*, *buy*) têm pesos similares nas duas categorias — exatamente o comportamento esperado do TF-IDF, que penaliza termos ubíquos.
+Domain separation is evident in the following terms: *hair*, *skin*, and *smell* are exclusive to Beauty; *sound*, *headphone*, *cable*, *speaker*, and *ear* are exclusive to Electronics. Shared terms (*use*, *work*, *good*, *well*, *buy*) have similar weights in both categories — exactly the expected behavior of TF-IDF, which penalizes ubiquitous terms.
 
-Os **20 bigramas de maior peso TF-IDF médio** por categoria revelam padrões de linguagem ainda mais específicos:
+The **20 bigrams with highest mean TF-IDF weight** per category reveal even more specific language patterns:
 
 | Rank | Beauty | Electronics |
 |:---:|---|---|
@@ -374,186 +375,186 @@ Os **20 bigramas de maior peso TF-IDF médio** por categoria revelam padrões de
 | 19 | not really | hdmi cable |
 | 20 | sensitive skin | listen music |
 
-Os bigramas de negação (`would not`, `not work`, `not buy`, `could not`, `not recommend`) dominam o top-20 de ambas as categorias, confirmando que a preservação de `not` como token é fundamental para capturar o discurso de insatisfação. Em Beauty surgem bigramas sensoriais (`smell like`, `feel like`, `look like`) e de domínio (`sensitive skin`, `hair not`); em Electronics predominam bigramas de avaliação de desempenho (`sound quality`, `work great`, `work fine`) e de especificação (`ear bud`, `hdmi cable`, `listen music`).
+Negation bigrams (`would not`, `not work`, `not buy`, `could not`, `not recommend`) dominate the top-20 in both categories, confirming that preserving `not` as a token is fundamental for capturing the discourse of dissatisfaction. In Beauty, sensory bigrams appear (`smell like`, `feel like`, `look like`) and domain bigrams (`sensitive skin`, `hair not`); in Electronics, performance evaluation bigrams predominate (`sound quality`, `work great`, `work fine`) and specification bigrams (`ear bud`, `hdmi cable`, `listen music`).
 
-### 5.3 Busca por Similaridade
+### 5.3 Similarity Search
 
-A query passa pelo mesmo pipeline de pré-processamento do corpus (limpeza → tokenização → remoção de stopwords → lemmatização com POS tagging) e é transformada pelo TF-IDF treinado. A **similaridade por cosseno** é calculada entre o vetor da query e todos os vetores do corpus.
+The query passes through the same preprocessing pipeline as the corpus (cleaning → tokenization → stopword removal → lemmatization with POS tagging) and is transformed by the trained TF-IDF. **Cosine similarity** is calculated between the query vector and all corpus vectors.
 
-**Resultados reais das 3 consultas (resultado mais relevante de cada):**
+**Real results from 3 queries (most relevant result from each):**
 
-**Consulta 1 — *"battery life dies quickly"***
+**Query 1 — *"battery life dies quickly"***
 
-| Score | Categoria | Rating |
+| Score | Category | Rating |
 |---|---|:---:|
-| 0,3886 | Electronics | 2★ |
+| 0.3886 | Electronics | 2★ |
 
 > *"The battery box is heavy and annoying. The batteries die very quickly for the bass boost. The sound is clean but the…"*
 
-Resultado de Electronics com menção direta a "batteries die very quickly" — a query foi mapeada precisamente para o contexto de problema de bateria. Os scores desta consulta (0,32–0,39) são moderados porque *battery* é discriminativo de Electronics.
+Electronics result with direct mention of "batteries die very quickly" — the query was mapped precisely to the battery problem context. Scores for this query (0.32–0.39) are moderate because *battery* is discriminative of Electronics.
 
-**Consulta 2 — *"moisturizing conditioner dry damaged frizzy hair"***
+**Query 2 — *"moisturizing conditioner dry damaged frizzy hair"***
 
-| Score | Categoria | Rating |
+| Score | Category | Rating |
 |---|---|:---:|
-| 0,3677 | Beauty | 3★ |
+| 0.3677 | Beauty | 3★ |
 
 > *"I didn't really notice a big difference in my hair. I have a very frizzy hair so I was expecting more. The brush is…"*
 
-Resultado de Beauty com vocabulário de domínio altamente específico — todos os 5 resultados retornados foram de Beauty, sem nenhum de Electronics. O rating de 3★ ilustra o padrão já observado na análise de sentimento: a query descreve um problema (cabelo frisado e danificado) que aparece tanto em reviews positivas (produto resolveu) como negativas (produto não ajudou). O sistema recupera corretamente por tópico, não por sentimento.
+Beauty result with highly specific domain vocabulary — all 5 returned results were from Beauty, with none from Electronics. The 3★ rating illustrates the pattern already observed in sentiment analysis: the query describes a problem (frizzy and damaged hair) that appears in both positive reviews (product solved it) and negative ones (product didn't help). The system correctly retrieves by topic, not by sentiment.
 
-**Consulta 3 — *"stopped working waste of money"***
+**Query 3 — *"stopped working waste of money"***
 
-| Score | Categoria | Rating |
+| Score | Category | Rating |
 |---|---|:---:|
-| 0,4344 | Electronics | 1★ |
+| 0.4344 | Electronics | 1★ |
 
 > *"This Product sounds really great and at the beginning played fairly well. I was really impressed with its quality. But…"*
 
-Os scores desta consulta são os mais altos das três (0,38–0,43) porque o vocabulário de reclamação genérica (*stopped working*, *waste of money*) é muito frequente em reviews negativas de ambas as categorias. O resultado misto entre Electronics e Beauty nos top-5 é o comportamento esperado: a query não contém termos específicos de domínio.
+Scores for this query are the highest of the three (0.38–0.43) because the generic complaint vocabulary (*stopped working*, *waste of money*) is very frequent in negative reviews from both categories. The mixed result between Electronics and Beauty in the top-5 is the expected behavior: the query contains no domain-specific terms.
 
-### 5.4 Visualização com t-SNE
+### 5.4 t-SNE Visualization
 
-O t-SNE reduz os vetores TF-IDF de 30.000 dimensões para 2D. Como o t-SNE é inviável diretamente em 30.000 dimensões, aplica-se primeiro **TruncatedSVD com 100 componentes** como pré-processamento. Aplicado sobre uma amostra estratificada de **5.000 reviews** (500 por estrela por categoria).
+t-SNE reduces TF-IDF vectors from 30,000 dimensions to 2D. Since t-SNE is infeasible directly in 30,000 dimensions, **TruncatedSVD with 100 components** is applied first as preprocessing. Applied over a stratified sample of **5,000 reviews** (500 per star per category).
 
-**Por categoria:** a separação entre Beauty e Electronics é claramente visível. Beauty concentra-se na região superior-esquerda e Electronics na região inferior-direita, com uma zona de sobreposição no centro onde o vocabulário genérico compartilhado (*work*, *good*, *buy*) faz os dois domínios convergirem. Surgem também subclusters isolados — um pequeno cluster no topo e outro na base-direita — que provavelmente correspondem a reviews com vocabulário muito específico de nicho.
+**By category:** the separation between Beauty and Electronics is clearly visible. Beauty concentrates in the upper-left region and Electronics in the lower-right, with an overlap zone in the center where the shared generic vocabulary (*work*, *good*, *buy*) causes the two domains to converge. Isolated subclusters also emerge — a small cluster at the top and another at the lower-right — which likely correspond to reviews with very niche-specific vocabulary.
 
-**Por sentimento:** ao contrário da separação por categoria, o espaço 2D não apresenta gradiente de sentimento visível. Reviews de 1★ e 5★ estão distribuídas de forma entremesclada por toda a nuvem, sem separação espacial clara. Este resultado confirma diretamente o que os classificadores encontraram na Seção 6: o espaço TF-IDF separa domínios com facilidade mas não separa sentimento de forma linear — a linguagem de reviews positivas e negativas partilha muito vocabulário, e as diferenças estão em padrões composicionais (negação, contraste) que a projeção 2D não consegue capturar.
+**By sentiment:** unlike the category separation, the 2D space does not show a visible sentiment gradient. 1★ and 5★ reviews are distributed in an interleaved fashion throughout the cloud, with no clear spatial separation. This result directly confirms what the classifiers found in Section 6: the TF-IDF space separates domains easily but does not separate sentiment linearly — the language of positive and negative reviews shares much vocabulary, and the differences are in compositional patterns (negation, contrast) that the 2D projection cannot capture.
 
 ---
 
-## 6. Análise de Sentimento e Classificação
+## 6. Sentiment Analysis and Classification
 
-### 6.1 VADER: Análise Lexical de Sentimento
+### 6.1 VADER: Lexical Sentiment Analysis
 
-O VADER foi aplicado sobre a coluna `review_clean` (contrações expandidas, marcadores de negação preservados) para obter um **compound score** entre −1 e +1 para todas as 200.000 reviews.
+VADER was applied to the `review_clean` column (expanded contractions, preserved negation markers) to obtain a **compound score** between −1 and +1 for all 200,000 reviews.
 
-#### Score médio por star_rating
+#### Mean score by star_rating
 
-| Star Rating | Compound médio |
+| Star Rating | Mean compound |
 |:---:|---:|
-| 1★ | −0,028 |
-| 2★ | 0,193 |
-| 3★ | 0,427 |
-| 4★ | 0,671 |
-| 5★ | 0,754 |
+| 1★ | −0.028 |
+| 2★ | 0.193 |
+| 3★ | 0.427 |
+| 4★ | 0.671 |
+| 5★ | 0.754 |
 
-A progressão é monotônica, confirmando que o VADER captura a tendência geral do sentimento. No entanto, os valores absolutos revelam dois problemas importantes.
+The progression is monotonic, confirming that VADER captures the general sentiment trend. However, the absolute values reveal two important problems.
 
-**Problema 1 — Reviews 1★ quase neutras para o VADER.** O score médio de −0,028 nas reviews de 1 estrela é próximo de zero, indicando que o VADER não reconhece a insatisfação expressa nessas reviews. Isso ocorre porque reviewers negativos frequentemente descrevem qualidades do produto antes de expor o problema ("*great sound quality, but stopped working after a week*") — o léxico positivo da introdução compensa o léxico negativo da reclamação.
+**Problem 1 — 1★ reviews almost neutral for VADER.** The mean score of −0.028 for 1-star reviews is close to zero, indicating that VADER does not recognize the dissatisfaction expressed in these reviews. This occurs because negative reviewers frequently describe product qualities before exposing the problem ("*great sound quality, but stopped working after a week*") — the positive lexicon in the introduction compensates for the negative lexicon in the complaint.
 
-**Problema 2 — Reviews 2★ com score positivo.** Um compound médio de 0,193 em reviews de 2 estrelas, que pela escala da Amazon representam insatisfação, reforça o padrão acima. A linguagem de reviews moderadamente negativas é frequentemente ambígua.
+**Problem 2 — 2★ reviews with positive score.** A mean compound of 0.193 for 2-star reviews, which on Amazon's scale represent dissatisfaction, reinforces the pattern above. The language of moderately negative reviews is frequently ambiguous.
 
-#### Concordância VADER vs star_rating
+#### VADER vs star_rating agreement
 
-Usando os limiares padrão do VADER (compound ≥ 0,05 → positivo; ≤ −0,05 → negativo; caso contrário → neutro) e agrupando os ratings em três polaridades esperadas (1–2★ = negativo, 3★ = neutro, 4–5★ = positivo):
+Using VADER's standard thresholds (compound ≥ 0.05 → positive; ≤ −0.05 → negative; otherwise → neutral) and grouping ratings into three expected polarities (1–2★ = negative, 3★ = neutral, 4–5★ = positive):
 
-| Star Rating | Concordância com VADER |
+| Star Rating | Agreement with VADER |
 |:---:|---:|
-| 1★ | 50,5% |
-| 2★ | 36,5% |
-| 3★ | **3,2%** |
-| 4★ | 89,2% |
-| 5★ | 93,1% |
-| **Global** | **54,5%** |
+| 1★ | 50.5% |
+| 2★ | 36.5% |
+| 3★ | **3.2%** |
+| 4★ | 89.2% |
+| 5★ | 93.1% |
+| **Global** | **54.5%** |
 
-A concordância global de **54,5%** demonstra que o VADER, aplicado diretamente às reviews sem adaptação, não substitui o rótulo `star_rating` como indicador de sentimento — apenas se correlaciona com ele.
+The global agreement of **54.5%** demonstrates that VADER, applied directly to reviews without adaptation, does not replace the `star_rating` label as a sentiment indicator — it only correlates with it.
 
-O resultado mais relevante é o da **classe 3★, com apenas 3,2% de concordância**. A distribuição das polaridades VADER nas reviews de 3 estrelas mostra:
+The most relevant result is that of the **3★ class, with only 3.2% agreement**. The distribution of VADER polarities in 3-star reviews shows:
 
-| Polaridade VADER | % das reviews 3★ |
+| VADER Polarity | % of 3★ reviews |
 |---|---:|
-| Positivo | 74,9% |
-| Negativo | 21,9% |
-| Neutro | **3,2%** |
+| Positive | 74.9% |
+| Negative | 21.9% |
+| Neutral | **3.2%** |
 
-O heatmap de concordância confirma este padrão em todas as classes: das reviews negativas (1–2★), 52,4% são classificadas como positivas pelo VADER; das reviews neutras (3★), 74,9% são classificadas como positivas; apenas as reviews positivas (4–5★) têm concordância alta com o VADER (91,2%). O VADER acerta bem quando o sentimento é forte e positivo, mas falha sistematicamente em distinguir insatisfação de ambivalência.
+The agreement heatmap confirms this pattern across all classes: of negative reviews (1–2★), 52.4% are classified as positive by VADER; of neutral reviews (3★), 74.9% are classified as positive; only positive reviews (4–5★) have high agreement with VADER (91.2%). VADER gets it right when sentiment is strong and positive, but fails systematically at distinguishing dissatisfaction from ambivalence.
 
-Ou seja, o VADER classifica **74,9% das reviews de opinião mista como positivas**. Este achado tem uma explicação linguística direta: reviews de 3 estrelas costumam reconhecer qualidades do produto ("*good build quality*", "*nice design*") antes de apontar as limitações, e o VADER, sendo um método léxico sem contexto global, é dominado pelo vocabulário de elogio da primeira parte da review.
+In other words, VADER classifies **74.9% of mixed-opinion reviews as positive**. This finding has a direct linguistic explanation: 3-star reviews tend to acknowledge product qualities ("*good build quality*", "*nice design*") before pointing out limitations, and VADER, being a lexical method without global context, is dominated by the praise vocabulary in the first part of the review.
 
-As classes extremas (4★ e 5★) apresentam concordância alta (89,2% e 93,1%), confirmando que o VADER é eficaz para identificar sentimento fortemente positivo, mas inadequado como método único de classificação quando o objetivo é distinguir as classes intermediárias.
+The extreme classes (4★ and 5★) show high agreement (89.2% and 93.1%), confirming that VADER is effective at identifying strongly positive sentiment, but inadequate as a sole classification method when the objective is to distinguish the intermediate classes.
 
 ---
 
-### 6.2 Classificação Supervisionada
+### 6.2 Supervised Classification
 
-Os ratings foram agrupados em três classes para treinamento dos classificadores:
+Ratings were grouped into three classes for classifier training:
 
-| Classe | Ratings incluídos | Justificativa |
+| Class | Ratings included | Justification |
 |---|---|---|
-| `negative` | 1★, 2★ | Insatisfação explícita |
-| `neutral` | 3★ | Opinião mista, ambivalente |
-| `positive` | 4★, 5★ | Satisfação expressa |
+| `negative` | 1★, 2★ | Explicit dissatisfaction |
+| `neutral` | 3★ | Mixed, ambivalent opinion |
+| `positive` | 4★, 5★ | Expressed satisfaction |
 
-**Features:** vetores TF-IDF com bigramas (30.000 features, `sublinear_tf=True`), calculados sobre os tokens lemmatizados.  
-**Divisão:** 80% treino (160.000 reviews) / 20% teste (40.000 reviews), estratificada por classe.  
-**Distribuição no teste:** 16.000 negative · 8.000 neutral · 16.000 positive.
+**Features:** TF-IDF vectors with bigrams (30,000 features, `sublinear_tf=True`), calculated over lemmatized tokens.  
+**Split:** 80% train (160,000 reviews) / 20% test (40,000 reviews), stratified by class.  
+**Test distribution:** 16,000 negative · 8,000 neutral · 16,000 positive.
 
-**Nota sobre o balanceamento:** a amostra original foi estratificada com 20.000 reviews por estrela, produzindo classes balanceadas (40% negative, 20% neutral, 40% positive) em vez da distribuição real do dataset (~75% positive). Esta é uma escolha deliberada: com distribuição natural, um modelo que previsse sempre "positive" atingiria 75% de accuracy sem aprender nada útil. O balanceamento força o modelo a aprender features discriminativas para cada classe e torna as métricas por classe comparáveis entre si.
+**Note on balancing:** the original sample was stratified with 20,000 reviews per star, producing balanced classes (40% negative, 20% neutral, 40% positive) rather than the real dataset distribution (~75% positive). This is a deliberate choice: with natural distribution, a model that always predicted "positive" would achieve 75% accuracy without learning anything useful. Balancing forces the model to learn discriminative features for each class and makes per-class metrics comparable among themselves.
 
-#### Naive Bayes (alpha=0,1)
+#### Naive Bayes (alpha=0.1)
 
-| Classe | Precision | Recall | F1-score | Support |
+| Class | Precision | Recall | F1-score | Support |
 |---|:---:|:---:|:---:|---:|
-| negative | 0,709 | 0,815 | 0,759 | 16.000 |
-| neutral | 0,510 | 0,143 | 0,224 | 8.000 |
-| positive | 0,707 | 0,855 | 0,774 | 16.000 |
-| **macro avg** | **0,642** | **0,605** | **0,585** | 40.000 |
-| **weighted avg** | **0,668** | **0,697** | **0,658** | 40.000 |
-| **accuracy** | | | **0,697** | 40.000 |
+| negative | 0.709 | 0.815 | 0.759 | 16,000 |
+| neutral | 0.510 | 0.143 | 0.224 | 8,000 |
+| positive | 0.707 | 0.855 | 0.774 | 16,000 |
+| **macro avg** | **0.642** | **0.605** | **0.585** | 40,000 |
+| **weighted avg** | **0.668** | **0.697** | **0.658** | 40,000 |
+| **accuracy** | | | **0.697** | 40,000 |
 
-#### Regressão Logística (C=1,0)
+#### Logistic Regression (C=1.0)
 
-| Classe | Precision | Recall | F1-score | Support |
+| Class | Precision | Recall | F1-score | Support |
 |---|:---:|:---:|:---:|---:|
-| negative | 0,750 | 0,831 | 0,788 | 16.000 |
-| neutral | 0,490 | 0,289 | 0,364 | 8.000 |
-| positive | 0,775 | 0,851 | 0,811 | 16.000 |
-| **macro avg** | **0,672** | **0,657** | **0,654** | 40.000 |
-| **weighted avg** | **0,708** | **0,730** | **0,713** | 40.000 |
-| **accuracy** | | | **0,730** | 40.000 |
+| negative | 0.750 | 0.831 | 0.788 | 16,000 |
+| neutral | 0.490 | 0.289 | 0.364 | 8,000 |
+| positive | 0.775 | 0.851 | 0.811 | 16,000 |
+| **macro avg** | **0.672** | **0.657** | **0.654** | 40,000 |
+| **weighted avg** | **0.708** | **0.730** | **0.713** | 40,000 |
+| **accuracy** | | | **0.730** | 40,000 |
 
-#### Comparação dos modelos
+#### Model comparison
 
-| Modelo | Accuracy | F1 macro | F1 weighted | Prec. macro | Recall macro |
+| Model | Accuracy | F1 macro | F1 weighted | Prec. macro | Recall macro |
 |---|:---:|:---:|:---:|:---:|:---:|
-| Naive Bayes | 0,697 | 0,585 | 0,658 | 0,642 | 0,605 |
-| Regressão Logística | **0,730** | **0,654** | **0,713** | **0,672** | **0,657** |
+| Naive Bayes | 0.697 | 0.585 | 0.658 | 0.642 | 0.605 |
+| Logistic Regression | **0.730** | **0.654** | **0.713** | **0.672** | **0.657** |
 
-A **Regressão Logística supera o Naive Bayes** em todas as métricas. A diferença é mais expressiva na classe `neutral`: F1 de 0,364 vs 0,224 — ganho de 62% no F1 da classe mais difícil.
+**Logistic Regression outperforms Naive Bayes** on all metrics. The difference is most pronounced for the `neutral` class: F1 of 0.364 vs 0.224 — a 62% gain in F1 for the hardest class.
 
-#### Análise dos resultados
+#### Analysis of results
 
-**O gargalo é a classe `neutral` em ambos os modelos.** O F1 de 0,364 (LR) e 0,224 (NB) na classe `neutral` contrasta fortemente com os valores de 0,76–0,81 nas classes `negative` e `positive`. As matrizes de confusão mostram que o Naive Bayes classificou erroneamente 3.417 das 8.000 reviews neutras como positivas e 3.437 como negativas, deixando apenas 1.146 corretas (14,3% de recall). A Regressão Logística melhora para 2.311 corretas (28,9% de recall), mas o erro principal mantém-se: 2.532 reviews neutras classificadas como positivas e 3.157 como negativas — o modelo ainda não consegue capturar a ambivalência linguística das reviews de 3★.
+**The bottleneck is the `neutral` class in both models.** The F1 of 0.364 (LR) and 0.224 (NB) for the `neutral` class contrasts sharply with the 0.76–0.81 values for `negative` and `positive` classes. The confusion matrices show that Naive Bayes misclassified 3,417 of the 8,000 neutral reviews as positive and 3,437 as negative, leaving only 1,146 correct (14.3% recall). Logistic Regression improves to 2,311 correct (28.9% recall), but the main error persists: 2,532 neutral reviews classified as positive and 3,157 as negative — the model still cannot capture the linguistic ambivalence of 3★ reviews.
 
-**O Naive Bayes falha mais no recall da classe `neutral` (0,143)**, classificando as reviews de 3★ quase igualmente entre negativo (3.437) e positivo (3.417). Isso reflete a premissa de independência condicional do modelo, que não consegue capturar a estrutura composicional de frases como "*boa qualidade, mas não recomendo*".
+**Naive Bayes fails more on `neutral` class recall (0.143)**, classifying 3★ reviews almost equally between negative (3,437) and positive (3,417). This reflects the model's conditional independence assumption, which cannot capture the compositional structure of sentences like "*good quality, but I don't recommend it*".
 
-**A Regressão Logística é mais calibrada:** melhora o recall de `neutral` para 0,289 e reduz erros nas classes extremas — apenas 1.273 reviews positivas classificadas como negativas (vs. 1.906 no NB) e 1.417 reviews negativas classificadas como positivas (vs. 2.263 no NB). A penalização L2 e a capacidade de aprender pesos negativos para features permitem capturar padrões de negação e contraste que o Naive Bayes ignora.
+**Logistic Regression is better calibrated:** it improves `neutral` recall to 0.289 and reduces errors in the extreme classes — only 1,273 positive reviews classified as negative (vs. 1,906 in NB) and 1,417 negative reviews classified as positive (vs. 2,263 in NB). L2 penalization and the ability to learn negative weights for features allow capturing negation and contrast patterns that Naive Bayes ignores.
 
-**Coerência entre VADER e classificadores.** O F1 macro de 0,654 da Regressão Logística, combinado com a concordância de apenas 54,5% do VADER, confirma que a ambiguidade das reviews de 3★ é um problema linguístico real do corpus — e não uma limitação dos modelos individualmente.
+**Coherence between VADER and classifiers.** The macro F1 of 0.654 from Logistic Regression, combined with VADER's agreement of only 54.5%, confirms that the ambiguity of 3★ reviews is a real linguistic property of the corpus — and not a limitation of the individual models.
 
 ---
 
-## 7. NER, Extração de Informação e Grafo de Conhecimento
+## 7. NER, Information Extraction, and Knowledge Graph
 
-### 7.1 NER com spaCy
+### 7.1 NER with spaCy
 
-O modelo `en_core_web_sm` foi aplicado sobre uma amostra estratificada de **10.000 reviews** (1.000 por estrela por categoria) em passagem única, com os componentes `tagger`, `parser` e `lemmatizer` desativados para eficiência. Foram monitorados cinco tipos de entidade: **ORG**, **PRODUCT**, **MONEY**, **CARDINAL** e **DATE**.
+The `en_core_web_sm` model was applied over a stratified sample of **10,000 reviews** (1,000 per star per category) in a single pass, with the `tagger`, `parser`, and `lemmatizer` components disabled for efficiency. Five entity types were monitored: **ORG**, **PRODUCT**, **MONEY**, **CARDINAL**, and **DATE**.
 
-#### Volume e distribuição de entidades extraídas
+#### Volume and distribution of extracted entities
 
-| Tipo | Entidades extraídas |
+| Type | Entities extracted |
 |---|---:|
-| ORG | 9.680 |
-| CARDINAL | 6.361 |
-| DATE | 6.189 |
-| MONEY | 1.813 |
+| ORG | 9,680 |
+| CARDINAL | 6,361 |
+| DATE | 6,189 |
+| MONEY | 1,813 |
 | PRODUCT | 587 |
-| **Total** | **24.630** |
+| **Total** | **24,630** |
 
-O tipo **ORG** é o mais frequente — esperado, pois revisores citam fabricantes e varejistas para contextualizar comparações de preço e qualidade. **CARDINAL** supera **DATE** em volume, refletindo que reviews usam quantidades numéricas intensamente (estrelas, meses, valores). O tipo **PRODUCT** é o menos frequente: o modelo `sm` foi treinado predominantemente em texto jornalístico e tem menor cobertura de nomes de produto informais usados em reviews.
+The **ORG** type is the most frequent — expected, as reviewers cite manufacturers and retailers to contextualize price and quality comparisons. **CARDINAL** surpasses **DATE** in volume, reflecting that reviews use numerical quantities intensively (stars, months, values). The **PRODUCT** type is the least frequent: the `sm` model was trained predominantly on journalistic text and has lower coverage of informal product names used in reviews.
 
-#### Marcas mais mencionadas por categoria
+#### Most mentioned brands by category
 
 | Rank | Beauty | Electronics |
 |:---:|---|---|
@@ -570,169 +571,169 @@ O tipo **ORG** é o mais frequente — esperado, pois revisores citam fabricante
 | 11 | clarisonic | samsung |
 | 12 | l'oreal | logitech |
 
-**Amazon lidera em ambas as categorias** com margem expressiva — os revisores citam o varejista ao comparar preços, mencionar o processo de compra ou referenciar vendedores terceiros. Em Beauty, as marcas refletem o segmento de grooming e cuidados (Gillette, Braun para barbeadores; Conair, Revlon, Clarisonic para cuidados capilares e de pele). Em Electronics, a lista é dominada pelo ecossistema Apple (iPod, iPad, iPhone), Sony e fabricantes de áudio (Sennheiser, RCA).
+**Amazon leads in both categories** with a significant margin — reviewers cite the retailer when comparing prices, mentioning the purchase process, or referencing third-party sellers. In Beauty, brands reflect the grooming and personal care segment (Gillette, Braun for shavers; Conair, Revlon, Clarisonic for hair and skin care). In Electronics, the list is dominated by the Apple ecosystem (iPod, iPad, iPhone), Sony, and audio manufacturers (Sennheiser, RCA).
 
 ---
 
-### 7.2 Extração com Regex
+### 7.2 Extraction with Regex
 
-Seis padrões foram aplicados sobre o campo `review_body` em minúsculas para capturar informação estrutural não reconhecida pelo NER:
+Six patterns were applied to the `review_body` field in lowercase to capture structural information not recognized by NER:
 
-| Padrão | Ocorrências | Exemplos mais frequentes |
+| Pattern | Occurrences | Most frequent examples |
 |---|---:|---|
-| Duração | 1.480 | `2 weeks`, `2 months`, `6 months`, `2 years`, `3 months` |
-| Preço ($) | 1.316 | `$10`, `$20`, `$100`, `$50`, `$30` |
-| Memória/Storage | 221 | `8gb`, `4gb`, `32gb`, `16gb`, `2gb` |
-| Resolução | 69 | `1080p`, `720p`, `4k` |
+| Duration | 1,480 | `2 weeks`, `2 months`, `6 months`, `2 years`, `3 months` |
+| Price ($) | 1,316 | `$10`, `$20`, `$100`, `$50`, `$30` |
+| Memory/Storage | 221 | `8gb`, `4gb`, `32gb`, `16gb`, `2gb` |
+| Resolution | 69 | `1080p`, `720p`, `4k` |
 | USB | 12 | `usb 2.0`, `usb 3.0`, `usb3` |
 | SPF | 8 | `spf 15`, `spf 30`, `spf 50` |
 
-**Duração** é o padrão mais frequente (1.480 ocorrências), revelando que os revisores descrevem extensamente o tempo de uso antes de opinar — "*stopped working after 2 weeks*", "*worked great for 6 months*". Este padrão é um proxy indireto da durabilidade percebida do produto e o argumento mais recorrente tanto em reviews positivas como negativas.
+**Duration** is the most frequent pattern (1,480 occurrences), revealing that reviewers extensively describe usage time before giving an opinion — "*stopped working after 2 weeks*", "*worked great for 6 months*". This pattern is an indirect proxy for perceived product durability and the most recurrent argument in both positive and negative reviews.
 
-**Preço** aparece em 1.316 contextos, confirmando que comparação de custo-benefício é central no discurso de reviews. As faixas dominantes ($10–$100) coincidem com o ticket médio de ambas as categorias.
+**Price** appears in 1,316 contexts, confirming that cost-benefit comparison is central to the review discourse. The dominant price ranges ($10–$100) coincide with the average ticket for both categories.
 
-**SPF** é quase exclusivo de Beauty (produtos de proteção solar e bases com FPS), validando que os padrões de regex capturam vocabulário de domínio específico que o NER genérico do spaCy ignora.
-
----
-
-### 7.3 Normalização com Distância de Levenshtein
-
-A distância de Levenshtein foi aplicada às entidades ORG com frequência ≥ 3 para fundir variantes ortográficas antes da construção do grafo. Duas entidades são fundidas se a distância de edição for ≤ 2 e a diferença de comprimento for ≤ 2.
-
-**200 variantes foram normalizadas.** Exemplos de fusões corretas:
-
-| Variante | Forma canônica | Justificativa |
-|---|---|---|
-| `Ipod`, `IPOD` | `iPod` | Variações de capitalização |
-| `sony`, `SONY` | `Sony` | Minúsculas/maiúsculas vs. original |
-
-**Limitação identificada com maior impacto:** o corpus ampliado (10.000 reviews) expõe mais claramente os falsos positivos do critério de distância ≤ 2 para siglas curtas:
-
-| Variante fundida | Canônico (incorreto) | Problema |
-|---|---|---|
-| `iPad` (68x) | `iPod` (334x) | Produtos distintos da Apple |
-| `LCD` (46x) | `RCA` (84x) | Tecnologias distintas |
-| `HP` (29x) | `IR` (43x) | Marcas sem relação |
-| `JVC` (28x) | `DAC` (29x) | Marca fundida com acrônimo técnico |
-| `MAC` (26x) | `DAC` (29x) | Acrônimo ambíguo: MAC Cosmetics (Beauty), Mac (Apple) ou endereço de rede — fundido com conversor de áudio |
-| `UPS` (25x) | `USB` (206x) | Acrônimo ambíguo: UPS (transportadora), UPS (no-break/fonte ininterrupta) — fundido com protocolo de conectividade |
-
-Estas fusões são semanticamente incorretas. A mitigação seria impor comprimento mínimo de 5 caracteres antes de aplicar Levenshtein, excluindo siglas de 3–4 letras que são particularmente propensas a colisões por distância de edição baixa.
+**SPF** is almost exclusive to Beauty (sunscreen products and foundations with SPF), validating that regex patterns capture domain-specific vocabulary that spaCy's generic NER ignores.
 
 ---
 
-### 7.4 Grafo de Co-ocorrência de Entidades
+### 7.3 Normalization with Levenshtein Distance
 
-#### Construção
+Levenshtein distance was applied to ORG entities with frequency ≥ 3 to merge orthographic variants before graph construction. Two entities are merged if the edit distance is ≤ 2 and the length difference is ≤ 2.
 
-O grafo foi construído a partir dos pares de entidades ORG e PRODUCT que co-ocorrem na mesma review, após normalização Levenshtein:
+**200 variants were normalized.** Examples of correct merges:
 
-- **Nós:** entidades com frequência ≥ 3 no vocabulário ORG+PRODUCT (80 candidatas)
-- **Arestas:** co-ocorrência na mesma review; peso = número de reviews com ambas as entidades
-- **Filtragem:** arestas com peso < 2 removidas; nós isolados descartados
+| Variant | Canonical form | Justification |
+|---|---|---|
+| `Ipod`, `IPOD` | `iPod` | Capitalization variations |
+| `sony`, `SONY` | `Sony` | Lowercase/uppercase vs. original |
 
-**Grafo resultante: 65 nós e 210 arestas** 
+**Identified limitation with greatest impact:** the expanded corpus (10,000 reviews) more clearly exposes false positives from the distance ≤ 2 criterion for short acronyms:
 
-#### Centralidade de grau
+| Merged variant | Canonical (incorrect) | Problem |
+|---|---|---|
+| `iPad` (68x) | `iPod` (334x) | Distinct Apple products |
+| `LCD` (46x) | `RCA` (84x) | Distinct technologies |
+| `HP` (29x) | `IR` (43x) | Unrelated brands |
+| `JVC` (28x) | `DAC` (29x) | Brand merged with technical acronym |
+| `MAC` (26x) | `DAC` (29x) | Ambiguous acronym: MAC Cosmetics (Beauty), Mac (Apple), or network address — merged with audio converter |
+| `UPS` (25x) | `USB` (206x) | Ambiguous acronym: UPS (carrier), UPS (uninterruptible power supply) — merged with connectivity protocol |
 
-| Entidade | Grau centralidade | Domínio |
+These merges are semantically incorrect. The mitigation would be to impose a minimum length of 5 characters before applying Levenshtein, excluding 3–4 letter acronyms that are particularly prone to collisions by low edit distance.
+
+---
+
+### 7.4 Entity Co-occurrence Graph
+
+#### Construction
+
+The graph was built from pairs of ORG and PRODUCT entities that co-occur in the same review, after Levenshtein normalization:
+
+- **Nodes:** entities with frequency ≥ 3 in the ORG+PRODUCT vocabulary (80 candidates)
+- **Edges:** co-occurrence in the same review; weight = number of reviews with both entities
+- **Filtering:** edges with weight < 2 removed; isolated nodes discarded
+
+**Resulting graph: 65 nodes and 210 edges**
+
+#### Degree centrality
+
+| Entity | Degree centrality | Domain |
 |---|:---:|---|
-| amazon | 0,672 | Ambas |
-| ipod | 0,484 | Electronics |
-| sony | 0,453 | Electronics |
-| usb | 0,438 | Ambas |
-| rca | 0,359 | Ambas |
-| dac | 0,359 | Ambas |
-| asin | 0,234 | Ambas |
-| apple | 0,234 | Electronics |
-| lot | 0,219 | Ambas |
-| iphone | 0,203 | Electronics |
+| amazon | 0.672 | Both |
+| ipod | 0.484 | Electronics |
+| sony | 0.453 | Electronics |
+| usb | 0.438 | Both |
+| rca | 0.359 | Both |
+| dac | 0.359 | Both |
+| asin | 0.234 | Both |
+| apple | 0.234 | Electronics |
+| lot | 0.219 | Both |
+| iphone | 0.203 | Electronics |
 
 #### Betweenness centrality
 
-| Entidade | Betweenness | Domínio |
+| Entity | Betweenness | Domain |
 |---|:---:|---|
-| amazon | 0,346 | Ambas |
-| ipod | 0,208 | Electronics |
-| sony | 0,178 | Electronics |
-| rca | 0,096 | Ambas |
-| usb | 0,088 | Ambas |
-| radio shack | 0,073 | Electronics |
-| buy | 0,070 | Ambas |
-| xbox | 0,050 | Electronics |
+| amazon | 0.346 | Both |
+| ipod | 0.208 | Electronics |
+| sony | 0.178 | Electronics |
+| rca | 0.096 | Both |
+| usb | 0.088 | Both |
+| radio shack | 0.073 | Electronics |
+| buy | 0.070 | Both |
+| xbox | 0.050 | Electronics |
 
-#### Comunidades detectadas
+#### Detected communities
 
-O algoritmo greedy modularity identificou **5 comunidades**:
+The greedy modularity algorithm identified **5 communities**:
 
-| Comunidade | Nós | Interpretação |
+| Community | Nodes | Interpretation |
 |:---:|---|---|
-| 1 | amazon, buy, panasonic, roku, amazon.com, pioneer (23 nós) | Contexto de compra e marcas generalistas |
-| 2 | ipod, usb, rca, apple, iphone, samsung (21 nós) | Ecossistema Apple + periféricos |
-| 3 | sony, dac, asin, lot, ir, sennheiser (15 nós) | Ecossistema Sony/áudio de alta fidelidade |
-| 4 | apple tv, logitech, hdcp, mondo (4 nós) | Dispositivos de streaming e conectividade |
+| 1 | amazon, buy, panasonic, roku, amazon.com, pioneer (23 nodes) | Purchase context and generalist brands |
+| 2 | ipod, usb, rca, apple, iphone, samsung (21 nodes) | Apple ecosystem + peripherals |
+| 3 | sony, dac, asin, lot, ir, sennheiser (15 nodes) | Sony/high-fidelity audio ecosystem |
+| 4 | apple tv, logitech, hdcp, mondo (4 nodes) | Streaming and connectivity devices |
 
-#### Pergunta analítica: quais entidades são pontes entre domínios?
+#### Analytical question: which entities bridge domains?
 
-**Amazon** mantém-se a entidade mais central (grau 0,672; betweenness 0,346), confirmando o padrão já descrito: é uma entidade de contexto de compra, não de produto, e por isso conecta os dois domínios.
+**Amazon** remains the most central entity (degree 0.672; betweenness 0.346), confirming the pattern already described: it is a purchase context entity, not a product entity, and therefore connects both domains.
 
-**iPod** (betweenness 0,208) supera USB como segunda maior ponte, refletindo que o iPod é referenciado em comparações com uma variedade ampla de acessórios e produtos compatíveis. **Sony** (betweenness 0,178) actua como hub do cluster de áudio de alta fidelidade.
+**iPod** (betweenness 0.208) surpasses USB as the second largest bridge, reflecting that iPod is referenced in comparisons with a wide variety of compatible accessories and products. **Sony** (betweenness 0.178) acts as a hub for the high-fidelity audio cluster.
 
-**Radio Shack** (betweenness 0,073) aparece como ponte surpreendente — é um varejista de electrónica que os revisores citam ao comparar onde comprar ou encontrar peças, funcionando como segundo nó de contexto de compra no grafo.
+**Radio Shack** (betweenness 0.073) appears as a surprising bridge — it is an electronics retailer that reviewers cite when comparing where to buy or find parts, functioning as a second purchase context node in the graph.
 
-As entidades de **Beauty** (braun, fuze) têm grau muito baixo e ficam na periferia do grafo — os revisores de Beauty co-mencionam marcas com muito menos frequência do que os revisores de Electronics, onde comparações de compatibilidade técnica entre produtos são estruturalmente mais comuns.
-
----
-
-## 8. Síntese Final
-
-### 8.1 O que o pipeline revelou sobre o corpus
-
-Este projeto aplicou um pipeline completo de PLN sobre 200.000 avaliações de produtos Amazon nas categorias Beauty e Electronics. Os resultados de cada seção convergiram para um conjunto coerente de achados sobre a linguagem de reviews de consumidores.
-
-**As reviews de 3 estrelas são o problema central do corpus.** Este padrão emergiu de forma independente em três seções distintas: o VADER classificou 74,9% das reviews de 3★ como positivas; o Naive Bayes obteve F1 de 0,224 nessa classe; a Regressão Logística chegou a 0,364. O fenômeno tem uma explicação linguística consistente — revisores que atribuem avaliação média tendem a usar vocabulário positivo para descrever qualidades do produto antes de expor as limitações, e tanto métodos lexicais quanto modelos supervisionados são dominados pela primeira parte da review. Este não é um problema dos modelos; é uma propriedade da linguagem de avaliação ambivalente.
-
-**Os dois domínios têm perfis linguísticos distintos e complementares.** A análise TF-IDF confirmou que *hair*, *skin* e *smell* são discriminativos de Beauty, enquanto *sound*, *headphone*, *cable* e *speaker* identificam Electronics. O NER reforçou esta separação: Beauty cita marcas de grooming e cuidados pessoais (Gillette, Braun, Conair); Electronics é dominada por fabricantes de áudio e ecossistemas digitais (Sony, Apple, Logitech). O grafo de co-ocorrência formalizou este contraste em 5 comunidades estruturalmente separadas.
-
-**A durabilidade é a dimensão mais citada nas reviews.** O padrão de regex "duração" foi o mais frequente (1.480 ocorrências em 10.000 reviews), superando preços (1.316) e especificações técnicas. Expressões como *"stopped working after 2 weeks"* e *"still working after 6 months"* aparecem consistentemente e funcionam como o argumento central de recomendação ou rejeição — mais do que características estéticas ou funcionais do produto.
-
-**Amazon domina o grafo como entidade de contexto, não de produto.** Com grau de centralidade 0,672 e betweenness 0,346, Amazon é a entidade mais conectada do corpus. Este resultado revela que os revisores escrevem sobre a experiência de compra (preço, devolução, entrega) tanto quanto sobre o produto em si — o que implica que qualquer análise de entidades neste corpus precisa distinguir entidades de produto de entidades de contexto transacional.
+**Beauty** entities (braun, fuze) have very low degree and sit at the periphery of the graph — Beauty reviewers co-mention brands far less frequently than Electronics reviewers, where technical compatibility comparisons between products are structurally more common.
 
 ---
 
-### 8.2 Desempenho comparativo das técnicas
+## 8. Final Synthesis
 
-| Técnica | Aplicação | Resultado-chave |
+### 8.1 What the pipeline revealed about the corpus
+
+This project applied a complete NLP pipeline over 200,000 Amazon product reviews in the Beauty and Electronics categories. The results from each section converged into a coherent set of findings about the language of consumer reviews.
+
+**3-star reviews are the central problem of the corpus.** This pattern emerged independently in three distinct sections: VADER classified 74.9% of 3★ reviews as positive; Naive Bayes achieved an F1 of 0.224 for that class; Logistic Regression reached 0.364. The phenomenon has a consistent linguistic explanation — reviewers who give an average rating tend to use positive vocabulary to describe product qualities before exposing limitations, and both lexical methods and supervised models are dominated by the first part of the review. This is not a problem with the models; it is a property of the language of ambivalent evaluation.
+
+**The two domains have distinct and complementary linguistic profiles.** TF-IDF analysis confirmed that *hair*, *skin*, and *smell* are discriminative of Beauty, while *sound*, *headphone*, *cable*, and *speaker* identify Electronics. NER reinforced this separation: Beauty cites grooming and personal care brands (Gillette, Braun, Conair); Electronics is dominated by audio manufacturers and digital ecosystems (Sony, Apple, Logitech). The co-occurrence graph formalized this contrast into 5 structurally separate communities.
+
+**Durability is the most cited dimension in reviews.** The regex "duration" pattern was the most frequent (1,480 occurrences in 10,000 reviews), surpassing prices (1,316) and technical specifications. Expressions like *"stopped working after 2 weeks"* and *"still working after 6 months"* appear consistently and function as the central argument for recommendation or rejection — more so than aesthetic or functional product characteristics.
+
+**Amazon dominates the graph as a context entity, not a product entity.** With degree centrality of 0.672 and betweenness of 0.346, Amazon is the most connected entity in the corpus. This result reveals that reviewers write about the purchase experience (price, returns, delivery) as much as about the product itself — which implies that any entity analysis in this corpus needs to distinguish product entities from transactional context entities.
+
+---
+
+### 8.2 Comparative performance of techniques
+
+| Technique | Application | Key result |
 |---|---|---|
-| TF-IDF + bigramas | Representação vetorial | 30.000 features; 74,7% bigramas; separação lexical clara entre domínios |
-| Busca por cosseno | Recuperação de informação | Consultas específicas de domínio retornam 100% do domínio correto; consultas genéricas retornam resultados mistos |
-| t-SNE sobre LSA | Visualização | Separação visual clara por categoria; sobreposição nas classes 2–4★ antecipou dificuldade dos classificadores |
-| VADER | Sentimento lexical | Concordância global 54,5%; eficaz para extremos (4★: 89,2%; 5★: 93,1%); falha em reviews ambivalentes (3★: 3,2%) |
-| Naive Bayes | Classificação supervisionada | Accuracy 0,697; F1 macro 0,585; rápido mas fraco na classe neutral |
-| Regressão Logística | Classificação supervisionada | Accuracy 0,730; F1 macro 0,654; melhor em todas as métricas |
-| NER spaCy | Extração de entidades | 24.630 entidades em 10.000 reviews; ORG domina; PRODUCT subrepresentado pelo modelo `sm` |
-| Regex | Extração estrutural | Duração (1.480) e preço (1.316) lideram; captura padrões que o NER ignora: SPF, especificações técnicas |
-| Levenshtein | Normalização | 200 variantes fundidas; eficaz para capitalização e typos; falsos positivos graves em siglas curtas |
-| Grafo NetworkX | Conhecimento estruturado | 65 nós, 210 arestas, 5 comunidades; revela ecossistemas de produto e entidades de contexto |
+| TF-IDF + bigrams | Vector representation | 30,000 features; 74.7% bigrams; clear lexical separation between domains |
+| Cosine search | Information retrieval | Domain-specific queries return 100% from the correct domain; generic queries return mixed results |
+| t-SNE over LSA | Visualization | Clear visual separation by category; overlap in 2–4★ classes anticipated classifier difficulty |
+| VADER | Lexical sentiment | Global agreement 54.5%; effective for extremes (4★: 89.2%; 5★: 93.1%); fails for ambivalent reviews (3★: 3.2%) |
+| Naive Bayes | Supervised classification | Accuracy 0.697; F1 macro 0.585; fast but weak on neutral class |
+| Logistic Regression | Supervised classification | Accuracy 0.730; F1 macro 0.654; best on all metrics |
+| NER spaCy | Entity extraction | 24,630 entities in 10,000 reviews; ORG dominates; PRODUCT underrepresented by the `sm` model |
+| Regex | Structural extraction | Duration (1,480) and price (1,316) lead; captures patterns NER ignores: SPF, technical specifications |
+| Levenshtein | Normalization | 200 variants merged; effective for capitalization and typos; severe false positives for short acronyms |
+| NetworkX graph | Structured knowledge | 65 nodes, 210 edges, 5 communities; reveals product ecosystems and context entities |
 
 ---
 
-### 8.3 Limitações e possíveis extensões
+### 8.3 Limitations and possible extensions
 
-**Limitação principal: a classe neutral.** O F1 de 0,364 na classe `neutral` (reviews de 3★) é o teto de desempenho mais crítico do pipeline. Uma extensão natural seria treinar um classificador binário (negativo vs. positivo) excluindo os 3★, ou explorar modelos que capturam contexto sequencial — LSTM ou fine-tuning de BERT sobre o corpus — onde a estrutura composicional das frases ambivalentes pode ser aprendida.
+**Main limitation: the neutral class.** The F1 of 0.364 for the `neutral` class (3★ reviews) is the most critical performance ceiling in the pipeline. A natural extension would be to train a binary classifier (negative vs. positive) excluding 3★ reviews, or to explore models that capture sequential context — LSTM or BERT fine-tuning over the corpus — where the compositional structure of ambivalent sentences can be learned.
 
-**Levenshtein para siglas curtas.** Com 200 variantes normalizadas, o critério de distância ≤ 2 produziu falsos positivos graves — `iPad`→`iPod`, `MAC`→`DAC`, `UPS`→`USB` — porque siglas de 3–4 letras colidem facilmente por edição. A solução é impor comprimento mínimo de 5 caracteres antes de aplicar Levenshtein.
+**Levenshtein for short acronyms.** With 200 normalized variants, the distance ≤ 2 criterion produced severe false positives — `iPad`→`iPod`, `MAC`→`DAC`, `UPS`→`USB` — because 3–4 letter acronyms collide easily by edit distance. The solution is to impose a minimum length of 5 characters before applying Levenshtein.
 
-**Grafo dominado por Electronics.** Das 5 comunidades detectadas, 3 são exclusivamente de Electronics (ecossistema Apple, Sony/áudio, contexto de compra) e as entidades de Beauty ficam na periferia. Uma extensão seria construir grafos separados por categoria para revelar as relações internas do domínio Beauty, onde as co-ocorrências de marcas são menos frequentes mas potencialmente mais informativas sobre preferências de ingredientes e formulações.
+**Graph dominated by Electronics.** Of the 5 detected communities, 3 are exclusively Electronics (Apple ecosystem, Sony/audio, purchase context) and Beauty entities sit at the periphery. An extension would be to build separate graphs per category to reveal the internal relationships of the Beauty domain, where brand co-occurrences are less frequent but potentially more informative about ingredient and formulation preferences.
 
-**Cobertura temporal.** O corpus cobre 1999–2015, com 65% das reviews concentradas em 2012–2015. Produtos e marcas mencionados refletem este período — não há cobertura de categorias como *smart home*, *wearables* ou serviços de streaming que dominaram a segunda metade da década de 2010. Os resultados devem ser interpretados dentro deste contexto temporal.
+**Temporal coverage.** The corpus covers 1999–2015, with 65% of reviews concentrated in 2012–2015. Products and brands mentioned reflect this period — there is no coverage of categories such as *smart home*, *wearables*, or streaming services that dominated the second half of the 2010s. Results should be interpreted within this temporal context.
 
 ---
 
-### 8.4 Conclusão para stakeholder não técnico
+### 8.4 Conclusion for non-technical stakeholders
 
-**O que este projeto entrega na prática:** um sistema capaz de ler uma avaliação de produto e determinar automaticamente se é positiva, negativa ou mista, com acurácia de 73,0%. Para um catálogo com milhares de produtos novos por semana, isto permite triagem automática de feedback sem leitura manual.
+**What this project delivers in practice:** a system capable of reading a product review and automatically determining whether it is positive, negative, or mixed, with an accuracy of 73.0%. For a catalog with thousands of new products per week, this enables automatic feedback triage without manual reading.
 
-**O que o texto revela além da estrela:** os revisores comunicam mais sobre *durabilidade* do que sobre qualquer outra dimensão — "parou de funcionar depois de 2 semanas" é o argumento mais recorrente em avaliações negativas de ambas as categorias. Empresas que monitoram este padrão conseguem identificar problemas de qualidade antes que se reflitam nas médias de rating.
+**What the text reveals beyond the star rating:** reviewers communicate more about *durability* than about any other dimension — "stopped working after 2 weeks" is the most recurrent argument in negative reviews from both categories. Companies that monitor this pattern can identify quality problems before they are reflected in rating averages.
 
-**A fronteira de Electronics e Beauty no discurso do consumidor:** os dois domínios têm vocabulários tão distintos que um modelo treinado no texto consegue distingui-los com alta confiança. A única sobreposição relevante ocorre no contexto de compra — Amazon, preço, devolução — que é transversal a qualquer categoria e não reflete a experiência com o produto em si.
+**The Electronics and Beauty boundary in consumer discourse:** the two domains have vocabularies so distinct that a model trained on the text can distinguish them with high confidence. The only relevant overlap occurs in the purchase context — Amazon, price, returns — which is transversal to any category and does not reflect the product experience itself.
