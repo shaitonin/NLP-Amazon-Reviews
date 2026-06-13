@@ -1,0 +1,14 @@
+# Data files (too large for GitHub - download from Kaggle)
+data/*.tsv
+data/*.tsv.zip
+data/*.csv
+data/*.gz
+
+# macOS
+.DS_Store
+data/.DS_Store
+
+# Python
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
